@@ -1,0 +1,146 @@
+library(deSolve)
+library(plotly)
+library(dplyr)
+
+
+rep_dynamics <- function(time, state, parms) {
+  with(as.list(c(state, parms)), {
+    d_x <- x * (1 - x) * (y * 2.0)
+    d_y <- y * (1 - y) * (x * 1.5 - 0.5)
+    d_z <- z * (1 - z) * (x * 1.0 + 0.5)
+    return(list(c(d_x, d_y, d_z)))
+  })
+}
+
+
+set.seed(123)
+n_sim <- 500
+init_points <- lapply(1:n_sim, function(i) {
+  c(x = runif(1, 0.05, 0.95),
+    y = runif(1, 0.05, 0.95),
+    z = runif(1, 0.05, 0.95))
+})
+
+
+time_seq <- seq(0, 20, by = 0.2)
+traj_list <- list()
+for (i in 1:n_sim) {
+  out_3d <- as.data.frame(ode(y = init_points[[i]], times = time_seq,
+                              func = rep_dynamics, parms = NULL))
+  out_3d$trace_id <- i
+  traj_list[[i]] <- out_3d
+}
+all_traj <- do.call(rbind, traj_list)
+
+
+start_points <- all_traj %>%
+  group_by(trace_id) %>%
+  filter(time == min(time)) %>%
+  ungroup()
+
+
+color_palette <- colorRampPalette(
+  c("#D55E00", "#0072B2", "#009E73", "#CC79A7", "#F0E442")
+)(n_sim)
+
+
+p <- plot_ly()
+
+
+for (i in 1:n_sim) {
+  df_trace <- all_traj[all_traj$trace_id == i, ]
+  p <- add_trace(
+    p,
+    x = df_trace$x, y = df_trace$y, z = df_trace$z,
+    type = "scatter3d", mode = "lines",
+    line = list(width = 2.5, color = color_palette[i]),
+    opacity = 0.30,
+    showlegend = FALSE,
+    hoverinfo = "none"
+  )
+}
+
+
+p <- add_trace(
+  p,
+  data = start_points,
+  x = ~x, y = ~y, z = ~z,
+  type = "scatter3d", mode = "markers",
+  marker = list(size = 2.2, color = "black", symbol = "circle"),
+  name = "Initial states",
+  showlegend = TRUE,
+  hoverinfo = "text",
+  text = ~paste0("Start: (", round(x, 2), ", ", round(y, 2), ", ", round(z, 2), ")")
+)
+
+
+p <- add_trace(
+  p,
+  x = 1, y = 1, z = 1,
+  type = "scatter3d", mode = "markers+text",
+  marker = list(size = 5, color = "#D55E00"),
+  text = "E8 (1,1,1)",
+  textposition = "top center",
+  textfont = list(size = 16, color = "#D55E00"),
+  showlegend = FALSE,
+  hoverinfo = "none"
+)
+
+
+p <- p %>% layout(
+  title = list(
+    # 如坚持原词，把下一行改为 "Global Stability: 500 Random Initial Conditions"
+    text = "Numerical Convergence to E8 (1,1,1): 500 Random Initial Conditions",
+    x = 0.5, y = 0.96,
+    xanchor = "center", yanchor = "top",
+    font = list(size = 22, color = "#222222", family = "Arial")
+  ),
+  scene = list(
+    xaxis = list(
+      title = list(text = "x (High-morality)",
+                   font = list(size = 20, color = "#222222")),
+      tickfont = list(size = 15, color = "#333333"),
+      range = c(0, 1), dtick = 0.2,
+      gridcolor = "#D9D9D9", zerolinecolor = "#BFBFBF",
+      showbackground = TRUE, backgroundcolor = "#FAFAFA"
+    ),
+    yaxis = list(
+      title = list(text = "y (Accept)",
+                   font = list(size = 20, color = "#222222")),
+      tickfont = list(size = 15, color = "#333333"),
+      range = c(0, 1), dtick = 0.2,
+      gridcolor = "#D9D9D9", zerolinecolor = "#BFBFBF",
+      showbackground = TRUE, backgroundcolor = "#FAFAFA"
+    ),
+    zaxis = list(
+      title = list(text = "z (Buy)",
+                   font = list(size = 20, color = "#222222")),
+      tickfont = list(size = 15, color = "#333333"),
+      range = c(0, 1), dtick = 0.2,
+      gridcolor = "#D9D9D9", zerolinecolor = "#BFBFBF",
+      showbackground = TRUE, backgroundcolor = "#FAFAFA"
+    ),
+    camera = list(
+      eye = list(x = 1.55, y = 1.65, z = 0.95),
+      center = list(x = 0, y = 0, z = 0)
+    ),
+    aspectmode = "cube"
+  ),
+  margin = list(l = 60, r = 60, b = 50, t = 90),
+  paper_bgcolor = "white",
+  plot_bgcolor = "white",
+  legend = list(
+    font = list(size = 14, color = "#333333"),
+    x = 0.98, y = 0.98,
+    xanchor = "right", yanchor = "top"
+  )
+)
+
+p
+
+
+plotly::save_image(
+  p,
+  file = "Figure_5_3D_PhasePortrait.png",
+  width = 2400, height = 1600, scale = 1
+)
