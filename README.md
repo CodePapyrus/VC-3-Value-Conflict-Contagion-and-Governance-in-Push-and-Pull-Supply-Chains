@@ -10,8 +10,7 @@ The code reproduces **Figures 4–12** of the manuscript. It combines a three-pa
     ├── README.md
     ├── LICENSE
     ├── scripts/      # R scripts for Figures 4–12
-    ├── figures/      # Exported figures (PDF / TIFF / PNG)
-    └── tables/       # Simulation metrics (e.g., Push_Pull_Metrics.csv)
+    └── figures/      # Exported figures (PDF / TIFF / PNG)
 
 ---
 
