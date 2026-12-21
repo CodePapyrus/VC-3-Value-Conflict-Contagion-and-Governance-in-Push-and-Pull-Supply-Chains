@@ -1,0 +1,226 @@
+library(deSolve)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+
+extended_sir <- function(time, state, parms) {
+  with(as.list(c(state, parms)), {
+    dS <- -beta * I * S / N - P * S
+    dI <-  beta * I * S / N - gamma * I - eps * I
+    dQ <-  eps * I - eta_Q * Q
+    dV <-  P * S - eta_V * V
+    dR <-  gamma * I + eta_Q * Q + eta_V * V
+    return(list(c(dS, dI, dQ, dV, dR)))
+  })
+}
+
+base_parms <- c(beta = 0.3, gamma = 0.1, eps = 0.03,
+                P = 0.005, eta_Q = 0.2, eta_V = 0.05, N = 1000)
+
+init_state <- c(S = 999, I = 1, Q = 0, V = 0, R = 0)
+time_seq   <- seq(0, 100, by = 0.1)
+
+
+scan_parameter <- function(param_name, param_seq, base_parms) {
+  results <- data.frame()
+  for (val in param_seq) {
+    parms <- base_parms
+    parms[param_name] <- val
+    out <- ode(y = init_state, times = time_seq,
+               func = extended_sir, parms = parms)
+    out_df <- as.data.frame(out)
+    I_pct <- out_df$I / parms["N"] * 100
+    R_pct <- out_df$R / parms["N"] * 100
+    results <- rbind(results, data.frame(
+      param_value = val,
+      I_max  = max(I_pct),
+      t_peak = out_df$time[which.max(I_pct)],
+      I_end  = tail(I_pct, 1),
+      R_end  = tail(R_pct, 1)
+    ))
+  }
+  results$param <- param_name
+  return(results)
+}
+
+param_list <- list(
+  beta  = seq(0.10, 0.60, by = 0.01),
+  gamma = seq(0.05, 0.30, by = 0.01),
+  eps   = seq(0.01, 0.30, by = 0.01),
+  P     = seq(0.00, 0.30, by = 0.01),
+  eta_V = seq(0.05, 0.40, by = 0.01)
+)
+
+all_results <- data.frame()
+for (p in names(param_list)) {
+  res <- scan_parameter(p, param_list[[p]], base_parms)
+  all_results <- rbind(all_results, res)
+}
+
+plot_one_param <- function(df, x_label, tag_label) {
+  df_long <- df %>%
+    select(param_value, I_max, R_end) %>%
+    pivot_longer(cols = c(I_max, R_end),
+                 names_to = "Metric", values_to = "Value")
+  
+  ggplot(df_long, aes(x = param_value, y = Value,
+                      color = Metric, linetype = Metric)) +
+    geom_line(linewidth = 1.0) +
+    scale_color_manual(
+      values = c("I_max" = "#D55E00", "R_end" = "#0072B2"),
+      labels = c("I_max" = expression(I[max]~"(%)"),
+                 "R_end" = expression(R[end]~"(%)"))
+    ) +
+    scale_linetype_manual(
+      values = c("I_max" = "solid", "R_end" = "longdash"),
+      labels = c("I_max" = expression(I[max]~"(%)"),
+                 "R_end" = expression(R[end]~"(%)"))
+    ) +
+    labs(x = x_label, y = "Percentage (%)",
+         color = NULL, linetype = NULL,
+         tag = tag_label) +
+    theme_classic(base_size = 9) +
+    theme(
+      legend.position = "none",
+      plot.tag = element_text(size = 10, face = "bold"),
+      plot.tag.position = c(0.02, 0.98),
+      axis.title = element_text(size = 9),
+      axis.text  = element_text(size = 8),
+      plot.margin = margin(5, 8, 5, 5)
+    )
+}
+
+p_beta  <- plot_one_param(all_results %>% filter(param == "beta"),
+                          expression(beta), "(a)")
+p_gamma <- plot_one_param(all_results %>% filter(param == "gamma"),
+                          expression(gamma[c]), "(b)")
+p_eps   <- plot_one_param(all_results %>% filter(param == "eps"),
+                          expression(epsilon), "(c)")
+p_P     <- plot_one_param(all_results %>% filter(param == "P"),
+                          expression(P), "(d)")
+p_etaV  <- plot_one_param(all_results %>% filter(param == "eta_V"),
+                          expression(eta[V]), "(e)")
+
+fig_4_3 <- (p_beta | p_gamma | p_eps) /
+  (p_P    | p_etaV  | plot_spacer())
+
+fig_4_3 <- fig_4_3 +
+  plot_layout(guides = "collect") &
+  theme(
+    legend.position = "bottom",
+    legend.direction = "horizontal",
+    legend.title = element_blank(),
+    legend.text = element_text(size = 9),
+    legend.key.width = unit(1.4, "cm"),
+    legend.key.height = unit(0.4, "cm"),
+    legend.background = element_blank(),
+    legend.margin = margin(2, 0, 2, 0)
+  )
+
+print(fig_4_3)
+
+ggsave("Figure_4-3_OAT_Sensitivity.tiff", plot = fig_4_3,
+       width = 7.5, height = 5.0, dpi = 600, compression = "lzw")
+ggsave("Figure_4-3_OAT_Sensitivity.pdf", plot = fig_4_3,
+       width = 7.5, height = 5.0)
+
+
+heatmap_two_params <- function(param1, seq1, param2, seq2,
+                               base_parms, panel_title,
+                               x_lab, y_lab, fill_breaks) {
+  grid <- expand.grid(x = seq1, y = seq2)
+  colnames(grid) <- c(param1, param2)
+  grid$I_max <- NA
+  
+  for (i in 1:nrow(grid)) {
+    parms <- base_parms
+    parms[param1] <- grid[i, param1]
+    parms[param2] <- grid[i, param2]
+    out <- ode(y = init_state, times = time_seq,
+               func = extended_sir, parms = parms)
+    grid$I_max[i] <- max(out[, "I"]) / parms["N"] * 100
+  }
+  
+  ggplot(grid, aes(x = .data[[param1]], y = .data[[param2]], fill = I_max)) +
+    geom_tile(color = "grey92", linewidth = 0.15) +
+    scale_fill_gradient(
+      low = "#FEE8D6", high = "#D55E00",
+      breaks = fill_breaks
+    ) +
+    labs(
+      title = panel_title,
+      x = x_lab,
+      y = y_lab,
+      fill = expression(I[max]~"(%)")
+    ) +
+    theme_classic(base_size = 11.5) +
+    theme(
+      plot.title.position = "panel",
+      plot.title = element_text(size = 12, face = "bold", hjust = 0),
+      axis.title = element_text(size = 10.5),
+      axis.text  = element_text(size = 9.5),
+      legend.title = element_text(size = 9.5),
+      legend.text  = element_text(size = 9),
+      plot.margin = margin(10, 8, 6, 8)
+    ) +
+    guides(fill = guide_colorbar(
+      barwidth = 0.45,
+      barheight = 6,
+      title.position = "top",
+      title.hjust = 0.5
+    ))
+}
+
+h1 <- heatmap_two_params(
+  param1 = "beta",
+  seq1   = seq(0.10, 0.60, by = 0.02),
+  param2 = "eps",
+  seq2   = seq(0.01, 0.30, by = 0.02),
+  base_parms = base_parms,
+  panel_title = "(a)",
+  x_lab      = expression(beta),
+  y_lab      = expression(epsilon),
+  fill_breaks = c(0, 20, 40)
+)
+
+h2 <- heatmap_two_params(
+  param1 = "P",
+  seq1   = seq(0.00, 0.05, by = 0.002),
+  param2 = "eta_V",
+  seq2   = seq(0.05, 0.40, by = 0.02),
+  base_parms = base_parms,
+  panel_title = "(b)",
+  x_lab      = expression(italic(P)),
+  y_lab      = expression(eta[V]),
+  fill_breaks = c(0, 10, 20)
+)
+
+fig_4_4 <- h1 | h2
+
+print(fig_4_4)
+
+ggsave("Figure_4-4_Heatmaps.tiff", plot = fig_4_4,
+       width = 7.5, height = 4.5, dpi = 600, compression = "lzw")
+ggsave("Figure_4-4_Heatmaps.pdf", plot = fig_4_4,
+       width = 7.5, height = 4.5)
+
+
+cat("=== OAT Sensitivity Results ===\n")
+for (p in names(param_list)) {
+  df <- all_results %>% filter(param == p) %>% arrange(param_value)
+  cat(sprintf("\n--- Parameter: %s ---\n", p))
+  cat(sprintf("  I_max range: %.2f%% to %.2f%%\n",
+              min(df$I_max), max(df$I_max)))
+  cat(sprintf("  R_end range: %.2f%% to %.2f%%\n",
+              min(df$R_end), max(df$R_end)))
+  cat(sprintf("  t_peak range: %.1f to %.1f\n",
+              min(df$t_peak), max(df$t_peak)))
+}
+
+cat("\n=== Parameter Impact Ranking (based on I_max range) ===\n")
+impact <- all_results %>%
+  group_by(param) %>%
+  summarise(I_max_range = max(I_max) - min(I_max), .groups = "drop") %>%
+  arrange(desc(I_max_range))
+print(impact)
