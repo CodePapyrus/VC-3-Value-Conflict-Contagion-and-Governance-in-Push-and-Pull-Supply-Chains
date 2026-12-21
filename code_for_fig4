@@ -1,0 +1,66 @@
+library(deSolve)
+library(ggplot2)
+library(tidyr)
+
+rep_dynamics <- function(time, state, parms) {
+  with(as.list(c(state, parms)), {
+    d_x <- x * (1 - x) * (y * 2.0)
+    d_y <- y * (1 - y) * (x * 1.5 - 0.5)
+    d_z <- z * (1 - z) * (x * 1.0 + 0.5)
+    return(list(c(d_x, d_y, d_z)))
+  })
+}
+
+init_state <- c(x = 0.2, y = 0.3, z = 0.5)
+time_seq   <- seq(0, 20, by = 0.1)
+
+out <- as.data.frame(ode(y = init_state, times = time_seq,
+                         func = rep_dynamics, parms = NULL))
+
+out_long <- pivot_longer(out, cols = c(x, y, z),
+                         names_to = "Strategy", values_to = "Proportion")
+
+out_long$Strategy <- factor(out_long$Strategy, levels = c("x", "y", "z"))
+
+strategy_labels <- c(
+  "x" = expression(x~"(High-morality)"),
+  "y" = expression(y~"(Accept)"),
+  "z" = expression(z~"(Buy)")
+)
+
+fig <- ggplot(out_long, aes(x = time, y = Proportion,
+                            color = Strategy, linetype = Strategy)) +
+  geom_line(linewidth = 1.4) +
+  scale_color_manual(
+    values = c("x" = "#D55E00", "y" = "#0072B2", "z" = "#009E73"),
+    breaks = c("x", "y", "z"),
+    labels = strategy_labels
+  ) +
+  scale_linetype_manual(
+    values = c("x" = "solid", "y" = "longdash", "z" = "dotdash"),
+    breaks = c("x", "y", "z"),
+    labels = strategy_labels
+  ) +
+  scale_y_continuous(limits = c(0, 1.05), breaks = seq(0, 1, 0.2),
+                     expand = expansion(mult = c(0.02, 0.02))) +
+  labs(x = "Time", y = "Proportion of Population",
+       color = NULL, linetype = NULL) +
+  theme_classic(base_size = 14) +
+  theme(
+    legend.position = c(0.78, 0.35),
+    legend.background = element_rect(fill = "white", color = "grey80",
+                                     linewidth = 0.35),
+    legend.key.width = unit(1.6, "cm"),
+    legend.key.height = unit(0.45, "cm"),
+    legend.text = element_text(size = 11),
+    axis.title = element_text(size = 14, face = "bold"),
+    axis.text  = element_text(size = 12),
+    plot.margin = margin(10, 12, 8, 8)
+  )
+
+print(fig)
+
+ggsave("Figure_4-1_Replicator_Dynamics.tiff", plot = fig,
+       width = 7.5, height = 4.8, dpi = 600, compression = "lzw")
+ggsave("Figure_4-1_Replicator_Dynamics.pdf", plot = fig,
+       width = 7.5, height = 4.8)
