@@ -1,0 +1,127 @@
+library(deSolve)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+
+sir_model <- function(time, state, parms) {
+  with(as.list(c(state, parms)), {
+    dS <- -beta * I * S / N
+    dI <-  beta * I * S / N - gamma_c * I
+    dR <-  gamma_c * I
+    return(list(c(dS, dI, dR)))
+  })
+}
+
+N       <- 1000
+beta    <- 0.3
+gamma_c <- 0.1
+I0      <- 1
+S0      <- N - I0
+R0      <- 0
+
+init_state <- c(S = S0, I = I0, R = R0)
+parameters <- c(beta = beta, gamma_c = gamma_c, N = N)
+
+time_seq <- seq(0, 100, by = 0.1)
+out <- ode(y = init_state, times = time_seq,
+           func = sir_model, parms = parameters)
+
+out_df <- as.data.frame(out) %>%
+  mutate(
+    S_pct = S / N * 100,
+    I_pct = I / N * 100,
+    R_pct = R / N * 100
+  )
+
+I_max    <- max(out_df$I_pct)
+t_peak   <- out_df$time[which.max(out_df$I_pct)]
+I_end    <- tail(out_df$I_pct, 1)
+R_end    <- tail(out_df$R_pct, 1)
+S_end    <- tail(out_df$S_pct, 1)
+R0_basic <- beta / gamma_c
+
+cat("=== Baseline SIR metrics ===\n")
+cat(sprintf("R0 = %.2f\n", R0_basic))
+cat(sprintf("I_max = %.2f%% at t = %.1f\n", I_max, t_peak))
+cat(sprintf("I_end (t=100) = %.2f%%\n", I_end))
+cat(sprintf("R_end (t=100) = %.2f%%\n", R_end))
+cat(sprintf("S_end (t=100) = %.2f%%\n", S_end))
+
+out_long <- out_df %>%
+  select(time, S_pct, I_pct, R_pct) %>%
+  pivot_longer(cols = c(S_pct, I_pct, R_pct),
+               names_to = "State", values_to = "Percentage")
+
+out_long$State <- factor(
+  out_long$State,
+  levels = c("S_pct", "I_pct", "R_pct"),
+  labels = c("S(t) (Susceptible)",
+             "I(t) (Infected)",
+             "R(t) (Recovered)")
+)
+
+fig_6 <- ggplot(out_long, aes(x = time, y = Percentage,
+                              color = State, linetype = State)) +
+  geom_line(linewidth = 1.4) +
+  scale_color_manual(
+    values = c("S(t) (Susceptible)" = "grey40",
+               "I(t) (Infected)"    = "#D55E00",
+               "R(t) (Recovered)"   = "#0072B2")
+  ) +
+  scale_linetype_manual(
+    values = c("S(t) (Susceptible)" = "solid",
+               "I(t) (Infected)"    = "longdash",
+               "R(t) (Recovered)"   = "dotdash")
+  ) +
+  scale_x_continuous(breaks = seq(0, 100, 25),
+                     expand = expansion(mult = c(0.01, 0.01))) +
+  scale_y_continuous(limits = c(0, 105),
+                     breaks = seq(0, 100, 25),
+                     expand = expansion(mult = c(0.02, 0.05))) +
+  labs(
+    x = "Time (t)",
+    y = "Fraction of nodes (%)",
+    color = NULL, linetype = NULL
+  ) +
+  annotate("point", x = t_peak, y = I_max,
+           color = "#D55E00", size = 3) +
+  annotate("text", x = 6, y = 55,
+           label = sprintf("I[max] == %.1f*'%%'", I_max),
+           parse = TRUE, color = "#D55E00", size = 5,
+           hjust = 0) +
+  annotate("segment", x = 22, y = 52, xend = t_peak - 1.5, yend = I_max + 1.5,
+           colour = "#D55E00", linewidth = 0.6,
+           arrow = arrow(length = unit(0.18, "cm"), type = "closed")) +
+  geom_hline(yintercept = I_end,
+             linetype = "dotted", color = "#D55E00", alpha = 0.6,
+             linewidth = 0.6) +
+  annotate("text", x = 68, y = 22,
+           label = sprintf("I[end] == %.2f*'%%'~'(t = 100)'", I_end),
+           parse = TRUE, color = "#D55E00", size = 4.6,
+           hjust = 0) +
+  annotate("segment", x = 84, y = 19, xend = 92, yend = I_end + 1.8,
+           colour = "#D55E00", linewidth = 0.6,
+           arrow = arrow(length = unit(0.18, "cm"), type = "closed")) +
+  theme_classic(base_size = 14) +
+  theme(
+    legend.position = "bottom",
+    legend.direction = "horizontal",
+    legend.text = element_text(size = 12),
+    legend.key.width = unit(1.6, "cm"),
+    legend.key.height = unit(0.45, "cm"),
+    legend.margin = margin(2, 0, 2, 0),
+    axis.title = element_text(size = 15, face = "bold"),
+    axis.text  = element_text(size = 12.5),
+    plot.margin = margin(8, 12, 6, 8)
+  ) +
+  guides(
+    color = guide_legend(nrow = 1),
+    linetype = guide_legend(nrow = 1)
+  )
+
+print(fig_6)
+
+ggsave("Figure_6_Baseline_Contagion.tiff", plot = fig_6,
+       width = 7.5, height = 4.8, dpi = 600, compression = "lzw")
+ggsave("Figure_6_Baseline_Contagion.pdf", plot = fig_6,
+       width = 7.5, height = 4.8)
