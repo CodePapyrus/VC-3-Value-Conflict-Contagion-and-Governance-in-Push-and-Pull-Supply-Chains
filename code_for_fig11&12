@@ -1,0 +1,267 @@
+library(deSolve)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+
+extended_sir <- function(time, state, parms) {
+  with(as.list(c(state, parms)), {
+    dS <- -beta * I * S / N - P * S
+    dI <-  beta * I * S / N - gamma_c * I - eps * I
+    dL <-  eps * I - eta_Q * L
+    dV <-  P * S - eta_V * V
+    dR <-  gamma_c * I + eta_Q * L + eta_V * V
+    return(list(c(dS, dI, dL, dV, dR)))
+  })
+}
+
+N <- 1000
+init_state <- c(S = 999, I = 1, L = 0, V = 0, R = 0)
+time_seq   <- seq(0, 150, by = 0.1)
+
+parms_push <- c(
+  beta = 0.40, gamma_c = 0.06, eps = 0.02,
+  P = 0.003, eta_Q = 0.10, eta_V = 0.03, N = N
+)
+
+parms_pull <- c(
+  beta = 0.35, gamma_c = 0.08, eps = 0.12,
+  P = 0.050, eta_Q = 0.15, eta_V = 0.10, N = N
+)
+
+run_sir <- function(parms, times = time_seq) {
+  as.data.frame(ode(y = init_state, times = times,
+                    func = extended_sir, parms = parms))
+}
+
+out_push <- run_sir(parms_push); out_push$Scenario <- "Push SC"
+out_pull <- run_sir(parms_pull); out_pull$Scenario <- "Pull SC"
+
+all_out <- bind_rows(out_push, out_pull) %>%
+  mutate(
+    S_pct = pmax(S / N * 100, 0),
+    I_pct = pmax(I / N * 100, 0),
+    L_pct = pmax(L / N * 100, 0),
+    V_pct = pmax(V / N * 100, 0),
+    R_pct = pmax(R / N * 100, 0)
+  )
+
+all_out$Scenario <- factor(all_out$Scenario, levels = c("Push SC", "Pull SC"))
+
+metrics <- all_out %>%
+  group_by(Scenario) %>%
+  summarise(
+    I_max  = max(I_pct),
+    t_peak = time[which.max(I_pct)],
+    L_max  = max(L_pct),
+    I_end  = tail(I_pct, 1),
+    R_end  = tail(R_pct, 1),
+    t_90   = {
+      idx <- which(R_pct >= 90)
+      if (length(idx) > 0) time[idx[1]] else NA_real_
+    },
+    .groups = "drop"
+  )
+
+print(metrics)
+
+p_I <- ggplot(all_out, aes(x = time, y = I_pct,
+                           color = Scenario, linetype = Scenario)) +
+  geom_line(linewidth = 1.4) +
+  scale_color_manual(
+    values = c("Push SC" = "#D55E00", "Pull SC" = "#0072B2"),
+    labels = c("Push SC" = "Push SC", "Pull SC" = "Pull SC")
+  ) +
+  scale_linetype_manual(
+    values = c("Push SC" = "solid", "Pull SC" = "longdash"),
+    labels = c("Push SC" = "Push SC", "Pull SC" = "Pull SC")
+  ) +
+  labs(title = "(a)",
+       x = "Time (t)", y = expression(I(t)~"(%)"),
+       color = NULL, linetype = NULL) +
+  theme_classic(base_size = 14) +
+  theme(
+    plot.title.position = "plot",
+    plot.title = element_text(size = 15, face = "bold", hjust = 0,
+                              margin = margin(b = 4)),
+    legend.position = "bottom",
+    legend.direction = "horizontal",
+    legend.text = element_text(size = 11),
+    legend.key.width = unit(2.0, "cm"),
+    legend.key.height = unit(0.45, "cm"),
+    axis.title = element_text(size = 13, face = "bold"),
+    axis.text  = element_text(size = 11),
+    plot.margin = margin(8, 10, 6, 8)
+  ) +
+  guides(
+    color = guide_legend(nrow = 1),
+    linetype = guide_legend(nrow = 1)
+  )
+
+all_long <- all_out %>%
+  select(time, Scenario, S_pct, I_pct, L_pct, V_pct, R_pct) %>%
+  pivot_longer(cols = c(S_pct, I_pct, L_pct, V_pct, R_pct),
+               names_to = "State", values_to = "Percentage") %>%
+  mutate(Percentage = pmax(Percentage, 0)) %>%
+  arrange(Scenario, State, time)
+
+all_long$State <- factor(
+  all_long$State,
+  levels = c("S_pct", "I_pct", "L_pct", "V_pct", "R_pct"),
+  labels = c("S (Susceptible)", "I (Infected)",
+             "L (Isolated)", "V (Internalised)", "R (Recovered)")
+)
+
+p_states <- ggplot(all_long, aes(x = time, y = Percentage, fill = State)) +
+  geom_area(alpha = 1, color = "white", linewidth = 0.25) +
+  facet_wrap(~ Scenario, ncol = 1) +
+  scale_fill_manual(values = c(
+    "S (Susceptible)"  = "grey70",
+    "I (Infected)"     = "#D55E00",
+    "L (Isolated)"     = "#E69F00",
+    "V (Internalised)" = "#56B4E9",
+    "R (Recovered)"    = "#009E73"
+  )) +
+  scale_y_continuous(breaks = seq(0, 100, 25),
+                     expand = expansion(mult = c(0, 0))) +
+  coord_cartesian(ylim = c(0, 100)) +
+  labs(title = "(b)",
+       x = "Time (t)", y = "Percentage (%)", fill = NULL) +
+  theme_classic(base_size = 13) +
+  theme(
+    plot.title.position = "plot",
+    plot.title = element_text(size = 15, face = "bold", hjust = 0,
+                              margin = margin(b = 4)),
+    strip.background = element_rect(fill = "grey95", color = "grey60"),
+    strip.text = element_text(face = "bold", size = 13),
+    axis.title = element_text(size = 12, face = "bold"),
+    axis.text  = element_text(size = 10),
+    legend.position = "bottom",
+    legend.direction = "horizontal",
+    legend.text = element_text(size = 10),
+    plot.margin = margin(6, 10, 8, 8)
+  ) +
+  guides(fill = guide_legend(nrow = 2, byrow = TRUE))
+
+beta_grid <- seq(0.15, 0.45, by = 0.02)
+eps_grid  <- seq(0.01, 0.20, by = 0.01)
+
+phase_df <- expand.grid(beta = beta_grid, eps = eps_grid) %>%
+  mutate(I_max = NA_real_, L_max = NA_real_)
+
+base_fixed <- c(gamma_c = 0.08, P = 0.03, eta_Q = 0.15, eta_V = 0.08, N = N)
+
+for (i in 1:nrow(phase_df)) {
+  parms <- c(beta = phase_df$beta[i], eps = phase_df$eps[i], base_fixed)
+  out <- run_sir(parms, times = seq(0, 100, by = 0.5))
+  I_pct <- pmax(out$I / N * 100, 0)
+  L_pct <- pmax(out$L / N * 100, 0)
+  phase_df$I_max[i] <- max(I_pct)
+  phase_df$L_max[i] <- max(L_pct)
+}
+
+p_phase <- ggplot(phase_df, aes(x = beta, y = eps, fill = I_max)) +
+  geom_tile(color = "grey92", linewidth = 0.15) +
+  scale_fill_gradient(low = "#FEE8D6", high = "#D55E00",
+                      breaks = scales::pretty_breaks(n = 4)) +
+  geom_point(data = data.frame(beta = 0.40, eps = 0.02),
+             aes(x = beta, y = eps), inherit.aes = FALSE,
+             shape = 21, size = 4, fill = "white", color = "black", stroke = 1) +
+  geom_point(data = data.frame(beta = 0.35, eps = 0.12),
+             aes(x = beta, y = eps), inherit.aes = FALSE,
+             shape = 21, size = 4, fill = "#0072B2", color = "black", stroke = 1) +
+  annotate("text", x = 0.40, y = 0.02, label = "Push", vjust = -1.1, size = 3.8) +
+  annotate("text", x = 0.35, y = 0.12, label = "Pull", vjust = -1.1, size = 3.8) +
+  labs(title = "(a)",
+       x = expression(beta), y = expression(epsilon),
+       fill = expression(I[max]~"(%)")) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title.position = "panel",
+    plot.title = element_text(size = 14, face = "bold", hjust = 0,
+                              margin = margin(b = 4)),
+    axis.title = element_text(size = 12, face = "bold"),
+    axis.text  = element_text(size = 10),
+    legend.title = element_text(size = 10),
+    legend.text  = element_text(size = 9),
+    plot.margin = margin(8, 14, 8, 8)
+  ) +
+  guides(fill = guide_colorbar(barwidth = 0.45, barheight = 6,
+                               title.position = "top", title.hjust = 0.5))
+
+eps_trade <- seq(0.01, 0.20, by = 0.01)
+trade_df <- data.frame(eps = eps_trade, I_max = NA_real_,
+                       L_max = NA_real_, t_90 = NA_real_)
+
+pull_fixed <- c(beta = 0.35, gamma_c = 0.08, P = 0.05,
+                eta_Q = 0.15, eta_V = 0.10, N = N)
+
+for (i in seq_along(eps_trade)) {
+  parms <- c(pull_fixed, eps = eps_trade[i])
+  out <- run_sir(parms, times = seq(0, 150, by = 0.5))
+  I_pct <- pmax(out$I / N * 100, 0)
+  L_pct <- pmax(out$L / N * 100, 0)
+  R_pct <- pmax(out$R / N * 100, 0)
+  trade_df$I_max[i] <- max(I_pct)
+  trade_df$L_max[i] <- max(L_pct)
+  idx90 <- which(R_pct >= 90)
+  trade_df$t_90[i] <- if (length(idx90) > 0) out$time[idx90[1]] else NA_real_
+}
+
+trade_long <- trade_df %>%
+  pivot_longer(cols = c(I_max, L_max),
+               names_to = "Metric", values_to = "Value") %>%
+  mutate(Metric = factor(Metric, levels = c("I_max", "L_max")))
+
+p_trade <- ggplot(trade_long, aes(x = eps, y = Value,
+                                  color = Metric, linetype = Metric)) +
+  geom_line(linewidth = 1.3) +
+  scale_color_manual(
+    values = c("I_max" = "#D55E00", "L_max" = "#E69F00"),
+    labels = c("I_max" = expression(I[max]~"(%)"),
+               "L_max" = expression(L[max]~"(%)"))
+  ) +
+  scale_linetype_manual(
+    values = c("I_max" = "solid", "L_max" = "longdash"),
+    labels = c("I_max" = expression(I[max]~"(%)"),
+               "L_max" = expression(L[max]~"(%)"))
+  ) +
+  labs(title = "(b)",
+       x = expression(epsilon), y = "Percentage (%)",
+       color = NULL, linetype = NULL) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title.position = "panel",
+    plot.title = element_text(size = 14, face = "bold", hjust = 0,
+                              margin = margin(b = 4)),
+    legend.position = c(0.78, 0.72),
+    legend.background = element_rect(fill = "white", color = "grey80"),
+    legend.key.width = unit(1.9, "cm"),
+    legend.key.height = unit(0.45, "cm"),
+    legend.text = element_text(size = 10),
+    axis.title = element_text(size = 12, face = "bold"),
+    axis.text  = element_text(size = 10),
+    plot.margin = margin(8, 12, 8, 8)
+  ) +
+  guides(
+    color = guide_legend(),
+    linetype = guide_legend()
+  )
+
+fig11 <- p_I / p_states + plot_layout(heights = c(1, 1.45))
+print(fig11)
+
+ggsave("Figure_11_Push_Pull_Comparable.tiff", plot = fig11,
+       width = 7.5, height = 7.8, dpi = 600, compression = "lzw")
+ggsave("Figure_11_Push_Pull_Comparable.pdf", plot = fig11,
+       width = 7.5, height = 7.8)
+
+fig12 <- p_phase | p_trade
+print(fig12)
+
+ggsave("Figure_12_Phase_Tradeoff.tiff", plot = fig12,
+       width = 9.2, height = 4.2, dpi = 600, compression = "lzw")
+ggsave("Figure_12_Phase_Tradeoff.pdf", plot = fig12,
+       width = 9.2, height = 4.2)
+
+write.csv(metrics, "Push_Pull_Metrics.csv", row.names = FALSE)
